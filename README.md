@@ -4,7 +4,7 @@
 [![platform](https://img.shields.io/badge/platform-Windows-blue.svg)](#平台)
 [![GitHub stars](https://img.shields.io/github/stars/cheng-wj/dsh-app-control.svg)](https://github.com/cheng-wj/dsh-app-control)
 
-在 DSH 会话内向模型提供三个工具，用来**重启**、**更新**和**体检** DeepSeek Harness 桌面应用本身。
+在 DSH 会话内向模型提供三个工具，用来**重启**、**更新**和**体检** DeepSeek Harness 桌面应用本身。桌面端左下角头像旁还会多一个带确认的**重启按钮**。
 
 核心卖点不是"能重启"，而是**重启不会把自己弄死**。这件事比看上去难：从 DSH 会话里重启 DSH，要同时躲开四个独立的坑，每一个都会让应用关上之后再也打不开，而且不报错。
 
@@ -23,6 +23,18 @@
 > "帮我重启 DSH" → 调用 `dsh_restart`
 > "dshmarket 更新失败了" → 先 `dsh_status` 看版本，再 `dsh_update` 传 `dshmarket@1.66.44`
 > "记忆插件好像没生效" → `dsh_status` 看 python 桥接进程在不在
+
+---
+
+## 左下角重启按钮
+
+Windows 桌面端在侧栏展开时，左下角头像左边会显示一个圆形箭头图标（悬停提示「重启 Harness」）。点它不会立刻重启，而是先在旁边弹出确认框：
+
+- **取消**、按 Esc、或点击框外 → 关闭确认框，不动应用；打开时焦点默认在「取消」，避免顺手按回车把会话打断。
+- **重启** → 浏览器向插件宿主的同源接口 `POST /dsh-app-control/api/restart` 发请求，复用现有 WMI 脱离进程树调度器，约 1 秒后关闭并自动重开；确认后按钮变为「正在重启…」并禁用，避免重复触发。
+- 请求失败会在确认框里显示原因，可点「重试」；实际调度结果仍以 `%DSH_HOME%\dsh-app-control\logs\dsh-tools-restart-*.log` 为准。
+
+按钮由本插件自己的客户端半部 `src/client.js` 注入，不改官方安装包或官方插件，由 DSH 客户端模块系统（`dsh.client`）加载。接口沿用 webServer 默认鉴权，只接受 `POST application/json`，页面以同源请求调用。`delaySeconds` / `profile` 配置只影响模型工具；按钮在确认后固定约 1 秒重启。
 
 ---
 
@@ -188,6 +200,7 @@ export const Config = typeof z?.object === 'function' ? z.object({ /* ... */ }) 
 ```
 dsh-app-control-plugin/
 ├── src/index.js            # 插件主体：暂存脚本、驱动调度器、注册三个工具
+├── src/client.js           # 浏览器半部：头像旁重启按钮、确认浮层、调用宿主重启接口
 ├── assets/
 │   ├── dsh-tools.bat       # 调度器：解析参数 → 倒计时 → taskkill /T → 重开
 │   ├── launch-detached.ps1 # 经 WMI 脱离进程树启动，CRLF 守卫

@@ -335,6 +335,80 @@ export function apply(ctx, config = {}) {
         }
     }
 
+    // ── browser button → host restart ───────────────────────────────────────
+    // The sidebar button in src/client.js posts here. It deliberately reuses
+    // launch('restart', [], delay) rather than closing anything from the UI or
+    // duplicating the detached scheduler. One second gives the POST response
+    // time to reach the page so the button can show its busy state before the
+    // app actually closes; the user has already confirmed in the popover.
+    let restartRequest = null
+    const restartFromUi = () => {
+        if (restartRequest !== null) return restartRequest
+        restartRequest = launch('restart', [], 1).catch((error) => {
+            restartRequest = null
+            throw error
+        })
+        return restartRequest
+    }
+    const sendJson = (res, status, body) => {
+        const text = JSON.stringify(body)
+        res.writeHead(status, {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+            'content-length': Buffer.byteLength(text),
+        })
+        res.end(text)
+    }
+
+    // The default webServer policy on register() requires authentication;
+    // the page calls this same-origin route with its normal credentials.
+    // Register only on Windows, where the scheduler actually exists.
+    if (process.platform === 'win32') {
+        try {
+            ctx.inject(['webServer'], (webCtx) => {
+                try {
+                    const handler = async (req, res) => {
+                        try {
+                            if (req.method !== 'POST') {
+                                res.setHeader('allow', 'POST')
+                                sendJson(res, 405, { ok: false, error: 'method not allowed' })
+                                return
+                            }
+                            const contentType = String(req.headers?.['content-type'] ?? '').toLowerCase()
+                            if (!contentType.startsWith('application/json')) {
+                                sendJson(res, 415, { ok: false, error: 'expected application/json' })
+                                return
+                            }
+                            const value = await restartFromUi()
+                            sendJson(res, 200, {
+                                ok: true,
+                                delaySeconds: value.delaySeconds,
+                                logFile: value.logFile,
+                            })
+                        } catch (error) {
+                            sendJson(res, 500, { ok: false, error: String(error?.message ?? error) })
+                        }
+                    }
+                    const dispose = webCtx.webServer.register({
+                        kind: 'exact',
+                        path: '/dsh-app-control/api/restart',
+                        handler,
+                    })
+                    if (typeof webCtx.effect === 'function') {
+                        webCtx.effect(() => dispose, 'dsh-app-control: restart UI route')
+                    }
+                    log(`restart UI route active at /dsh-app-control/api/restart; dispose=${typeof dispose}`)
+                } catch (error) {
+                    log(`restart UI route FAILED: ${error?.stack ?? String(error)}`)
+                }
+            })
+        } catch (error) {
+            log(`restart UI route wiring FAILED: ${error?.stack ?? String(error)}`)
+        }
+    } else {
+        log('skip restart UI route (win32 only)')
+    }
+
     /** Every tool agrees on this output shape, so one renderer serves them all. */
     const output = (summary) => ({
         schema: {
